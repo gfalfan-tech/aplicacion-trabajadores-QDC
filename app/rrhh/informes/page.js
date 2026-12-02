@@ -127,6 +127,20 @@ export default function InformesRRHH() {
         </Link>
       </div>
 
+      <div className="bg-white rounded-xl border border-slate-200 p-4 mb-6 space-y-3">
+        <p className="text-sm font-bold text-[#153A5B]">Carta Gantt de vacaciones</p>
+        <p className="text-xs text-slate-500">
+          Hoja imprimible (carta horizontal) con los días de vacaciones de todos los trabajadores, coloreados según
+          estén aprobados por jefe y RR.HH., solo por el jefe o aún sin aprobar. Eliges el rango (hasta 4 meses).
+        </p>
+        <Link
+          href="/rrhh/informes/gantt-vacaciones"
+          className="block w-full text-center bg-[#0F5C8C] text-white font-bold rounded-lg py-2 text-sm"
+        >
+          📅 Abrir Carta Gantt de vacaciones
+        </Link>
+      </div>
+
       {informe && (
         <div className="space-y-6">
           <button
