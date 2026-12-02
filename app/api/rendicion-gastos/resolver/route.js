@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { enviarCorreo } from '@/lib/enviarCorreo';
+import { totalesPorMoneda } from '@/lib/rendicionGastosLogica';
 import { correoRendicionResuelta, correoRendicionNueva } from '@/lib/plantillasCorreo';
 
 // Aprueba o rechaza una rendición de gastos. Misma doble aprobación que
@@ -178,13 +179,12 @@ export async function POST(req) {
           if (tokenFinanzas) {
             const { data: lineas } = await admin
               .from('rendicion_gastos_lineas')
-              .select('monto')
+              .select('monto, moneda')
               .eq('rendicion_id', rendicionId);
-            const totalGastos = (lineas || []).reduce((s, l) => s + Number(l.monto || 0), 0);
+            const totales = totalesPorMoneda(lineas);
             const { subject: subj, html: htmlFinanzas } = correoRendicionNueva({
               nombreTrabajador: trabajador?.nombre_completo || 'Un trabajador',
-              totalGastos,
-              moneda: rendicion.moneda || 'CLP',
+              totales,
               etapa: 'finanzas',
               token: tokenFinanzas,
             });

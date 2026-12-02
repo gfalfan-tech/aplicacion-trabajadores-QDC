@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { supabase } from '@/lib/supabaseClient';
+import { formatearMonto as formatearMontoRendicion, textoTotales } from '@/lib/rendicionGastosLogica';
 
 function formatFechaCorta(fechaISO) {
   const [anio, mes, dia] = fechaISO.split('-').map(Number);
@@ -14,8 +15,7 @@ function formatFechaCorta(fechaISO) {
 }
 
 function formatearMonto(monto, moneda) {
-  if (moneda === 'USD') return `US$${Number(monto).toLocaleString('es-CL')}`;
-  return `$${Number(monto).toLocaleString('es-CL')}`;
+  return formatearMontoRendicion(monto, moneda);
 }
 
 const TIPOS_VALIDOS = ['permiso', 'vacaciones', 'caja-chica', 'rendicion-gastos'];
@@ -226,15 +226,18 @@ function DetalleSolicitud({ tipo, solicitud }) {
   }
 
   if (tipo === 'rendicion-gastos') {
-    const moneda = solicitud.moneda || 'CLP';
+    // Los totales vienen separados por moneda: total_lineas = pesos (CLP),
+    // total_lineas_usd = dólares (USD). Nunca se suman entre sí.
+    const gastado = { CLP: Number(solicitud.total_lineas || 0), USD: Number(solicitud.total_lineas_usd || 0) };
+    const entregado = { CLP: Number(solicitud.total_entregado_qdc || 0), USD: Number(solicitud.total_entregado_usd || 0) };
     return (
       <div className="text-sm text-slate-700 space-y-1 mb-6">
         <p>
-          <strong>Total gastos:</strong> {formatearMonto(solicitud.total_lineas, moneda)}
+          <strong>Total gastos:</strong> {textoTotales(gastado)}
         </p>
-        {solicitud.total_entregado_qdc > 0 && (
+        {(entregado.CLP > 0 || entregado.USD > 0) && (
           <p>
-            <strong>Entregado por QDC:</strong> {formatearMonto(solicitud.total_entregado_qdc, moneda)}
+            <strong>Entregado por QDC:</strong> {textoTotales(entregado)}
           </p>
         )}
         {solicitud.revision_etapa === 'finanzas' && (

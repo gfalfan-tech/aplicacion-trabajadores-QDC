@@ -8,8 +8,8 @@ import { trabajadorLinks } from '@/lib/navLinks';
 import {
   obtenerRendicion,
   guardarCabecera,
-  guardarTitulo,
   agregarLinea,
+  editarLinea,
   eliminarLinea,
   subirRespaldo,
   eliminarRespaldo,
@@ -26,14 +26,18 @@ import {
   etiquetaCategoria,
   etiquetaTipoDocumento,
   formatearMonto,
+  MONEDAS,
+  NOMBRE_MONEDA,
+  monedaDeLinea,
   totalLineas,
+  resumenPorMoneda,
   fechasResolucionRendicion,
   formatearFolio,
   mensajeDiferencia,
 } from '@/lib/rendicionGastosLogica';
 import { verPdfRendicionGastos, descargarPdfRendicionGastos } from '@/lib/rendicionGastosPdf';
 
-const LINEA_VACIA = { fecha_gasto: '', descripcion: '', monto: '', categoria: 'otros', tipo_documento: 'boleta' };
+const LINEA_VACIA = { fecha_gasto: '', descripcion: '', monto: '', moneda: 'CLP', categoria: 'otros', tipo_documento: 'boleta' };
 
 export default function RendicionGastosDetalle() {
   const { id } = useParams();
@@ -45,13 +49,13 @@ export default function RendicionGastosDetalle() {
   const [mensaje, setMensaje] = useState('');
 
   const [titulo, setTitulo] = useState('');
-  const [moneda, setMoneda] = useState('CLP');
   const [tipoCambio, setTipoCambio] = useState('');
-  const [totalEntregado, setTotalEntregado] = useState('0');
-  const [equivalenteClp, setEquivalenteClp] = useState(null);
+  const [entregadoClp, setEntregadoClp] = useState('0');
+  const [entregadoUsd, setEntregadoUsd] = useState('0');
   const [guardandoCabecera, setGuardandoCabecera] = useState(false);
 
   const [nuevaLinea, setNuevaLinea] = useState(LINEA_VACIA);
+  const [editandoId, setEditandoId] = useState(null);
   const [agregandoLinea, setAgregandoLinea] = useState(false);
   const [subiendoFoto, setSubiendoFoto] = useState({});
   const [eliminandoLinea, setEliminandoLinea] = useState(null);
@@ -70,10 +74,9 @@ export default function RendicionGastosDetalle() {
       }
       setRendicion(r);
       setTitulo(r.titulo || '');
-      setMoneda(r.moneda);
       setTipoCambio(r.tipo_cambio ? String(r.tipo_cambio) : '');
-      setTotalEntregado(String(r.total_entregado_qdc ?? 0));
-      setEquivalenteClp(null);
+      setEntregadoClp(String(r.total_entregado_qdc ?? 0));
+      setEntregadoUsd(String(r.total_entregado_usd ?? 0));
     } catch (err) {
       setError(err.message);
     }
@@ -91,19 +94,28 @@ export default function RendicionGastosDetalle() {
     !esDueño && (esJefatura || esRRHH) && ['pendiente', 'aprobada_jefe'].includes(rendicion?.estado);
 
   const lineas = rendicion?.rendicion_gastos_lineas || [];
-  const total = totalLineas(lineas);
-  const diferencia = Number(rendicion?.total_entregado_qdc || 0) - total;
+  const resumen = rendicion ? resumenPorMoneda(rendicion, lineas) : [];
+  const totalUsd = totalLineas(lineas, 'USD');
+  const equivalenteClp = tipoCambio && totalUsd > 0 ? totalUsd * Number(tipoCambio) : null;
+  const gruposLineas = ['CLP', 'USD']
+    .map((m) => ({ moneda: m, lineas: lineas.filter((l) => monedaDeLinea(l) === m) }))
+    .filter((g) => g.lineas.length > 0);
+
+  // Datos generales tal como están escritos en pantalla (guardados o no).
+  function datosGenerales() {
+    return {
+      titulo,
+      tipo_cambio: tipoCambio,
+      total_entregado_qdc: entregadoClp,
+      total_entregado_usd: entregadoUsd,
+    };
+  }
 
   async function onGuardarCabecera() {
     setGuardandoCabecera(true);
     setError('');
     try {
-      await guardarCabecera(id, {
-        titulo,
-        moneda,
-        tipo_cambio: tipoCambio ? Number(tipoCambio) : null,
-        total_entregado_qdc: Number(totalEntregado) || 0,
-      });
+      await guardarCabecera(id, datosGenerales());
       await cargar();
       setMensaje('Datos generales guardados.');
     } catch (err) {
@@ -113,13 +125,26 @@ export default function RendicionGastosDetalle() {
     }
   }
 
-  async function onAgregarLinea(e) {
+  // Agrega la línea nueva, o guarda los cambios si se está editando una.
+  // Antes de eso guarda los datos generales tal como están escritos, así
+  // lo que el trabajador ya llenó arriba no se pierde ni se vuelve a pedir.
+  async function onGuardarLinea(e) {
     e.preventDefault();
     setAgregandoLinea(true);
     setError('');
+    setMensaje('');
     try {
-      await agregarLinea(id, { ...nuevaLinea, monto: Number(nuevaLinea.monto) });
-      setNuevaLinea(LINEA_VACIA);
+      await guardarCabecera(id, datosGenerales());
+      const datos = { ...nuevaLinea, monto: Number(nuevaLinea.monto) };
+      if (editandoId) {
+        await editarLinea(editandoId, datos);
+      } else {
+        await agregarLinea(id, datos);
+      }
+      // El formulario sigue con la última moneda usada: quien carga varios
+      // gastos seguidos en la misma moneda no tiene que elegirla cada vez.
+      setNuevaLinea({ ...LINEA_VACIA, moneda: nuevaLinea.moneda });
+      setEditandoId(null);
       await cargar();
     } catch (err) {
       setError(err.message);
@@ -128,11 +153,32 @@ export default function RendicionGastosDetalle() {
     }
   }
 
+  function onEditarLinea(l) {
+    setEditandoId(l.id);
+    setNuevaLinea({
+      fecha_gasto: l.fecha_gasto,
+      descripcion: l.descripcion,
+      monto: String(l.monto),
+      moneda: monedaDeLinea(l),
+      categoria: l.categoria,
+      tipo_documento: l.tipo_documento,
+    });
+    setError('');
+    setMensaje('');
+    setTimeout(() => document.getElementById('formulario-linea')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50);
+  }
+
+  function onCancelarEdicion() {
+    setEditandoId(null);
+    setNuevaLinea({ ...LINEA_VACIA, moneda: nuevaLinea.moneda });
+  }
+
   async function onBorrarLinea(lineaId) {
     if (!confirm('¿Eliminar esta línea de gasto?')) return;
     setEliminandoLinea(lineaId);
     try {
       await eliminarLinea(lineaId);
+      if (editandoId === lineaId) onCancelarEdicion();
       await cargar();
     } catch (err) {
       setError(err.message);
@@ -185,7 +231,7 @@ export default function RendicionGastosDetalle() {
     setEnviando(true);
     setError('');
     try {
-      await guardarTitulo(id, titulo);
+      await guardarCabecera(id, datosGenerales());
       await enviarRendicion(id);
       await cargar();
     } catch (err) {
@@ -294,158 +340,222 @@ export default function RendicionGastosDetalle() {
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="text-xs text-slate-500 block mb-1">Moneda</label>
-                <select
+                <label className="text-xs text-slate-500 block mb-1">Entregado por QDC en pesos (CLP)</label>
+                <input
                   disabled={!esBorrador || !esDueño}
-                  value={moneda}
-                  onChange={(e) => setMoneda(e.target.value)}
+                  type="number"
+                  step="1"
+                  min="0"
+                  value={entregadoClp}
+                  onChange={(e) => setEntregadoClp(e.target.value)}
                   className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm disabled:bg-slate-50 disabled:text-slate-400"
-                >
-                  <option value="CLP">CLP</option>
-                  <option value="USD">USD</option>
-                </select>
+                />
               </div>
               <div>
-                <label className="text-xs text-slate-500 block mb-1">Total entregado por QDC</label>
+                <label className="text-xs text-slate-500 block mb-1">Entregado por QDC en dólares (USD)</label>
                 <input
                   disabled={!esBorrador || !esDueño}
                   type="number"
                   step="0.01"
-                  value={totalEntregado}
-                  onChange={(e) => setTotalEntregado(e.target.value)}
+                  min="0"
+                  value={entregadoUsd}
+                  onChange={(e) => setEntregadoUsd(e.target.value)}
                   className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm disabled:bg-slate-50 disabled:text-slate-400"
                 />
               </div>
             </div>
-
-            {moneda === 'USD' && (
-              <div>
-                <label className="text-xs text-slate-500 block mb-1">Tipo de cambio (valor del dólar, ingresado a mano)</label>
-                <div className="flex gap-2">
-                  <input
-                    disabled={!esBorrador || !esDueño}
-                    type="number"
-                    step="0.01"
-                    value={tipoCambio}
-                    onChange={(e) => setTipoCambio(e.target.value)}
-                    placeholder="Ej: 950"
-                    className="flex-1 border border-slate-300 rounded-lg px-3 py-2 text-sm disabled:bg-slate-50 disabled:text-slate-400"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setEquivalenteClp(total * Number(tipoCambio || 0))}
-                    disabled={!tipoCambio}
-                    className="text-xs font-bold text-[#0F5C8C] bg-[#E6F1FB] rounded-lg px-3 py-2 disabled:opacity-50 shrink-0"
-                  >
-                    Convertir
-                  </button>
-                </div>
-                {equivalenteClp !== null && (
-                  <p className="text-xs text-slate-500 mt-1">
-                    Total gastado equivalente: {formatearMonto(equivalenteClp, 'CLP')}
-                  </p>
-                )}
-              </div>
-            )}
+            <div>
+              <label className="text-xs text-slate-500 block mb-1">
+                Tipo de cambio del dólar (opcional, solo como referencia en el PDF)
+              </label>
+              <input
+                disabled={!esBorrador || !esDueño}
+                type="number"
+                step="0.01"
+                min="0"
+                value={tipoCambio}
+                onChange={(e) => setTipoCambio(e.target.value)}
+                placeholder="Ej: 950"
+                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm disabled:bg-slate-50 disabled:text-slate-400"
+              />
+              {equivalenteClp !== null && (
+                <p className="text-xs text-slate-500 mt-1">
+                  Total gastado en dólares, equivalente en pesos: {formatearMonto(equivalenteClp, 'CLP')}
+                </p>
+              )}
+            </div>
 
             {esBorrador && esDueño && (
-              <button
-                onClick={onGuardarCabecera}
-                disabled={guardandoCabecera}
-                className="text-xs font-bold text-white bg-[#0F5C8C] rounded-lg px-3 py-2 disabled:opacity-60"
-              >
-                {guardandoCabecera ? 'Guardando…' : 'Guardar datos generales'}
-              </button>
+              <>
+                <p className="text-[11px] text-slate-400">
+                  Estos datos también se guardan solos cuando agregas o editas una línea.
+                </p>
+                <button
+                  onClick={onGuardarCabecera}
+                  disabled={guardandoCabecera}
+                  className="text-xs font-bold text-white bg-[#0F5C8C] rounded-lg px-3 py-2 disabled:opacity-60"
+                >
+                  {guardandoCabecera ? 'Guardando…' : 'Guardar datos generales'}
+                </button>
+              </>
             )}
           </div>
 
-          <div className="grid grid-cols-3 gap-3 mb-4 text-center">
-            <div className="bg-white rounded-xl border border-slate-200 p-3">
-              <p className="text-sm font-bold text-[#153A5B]">{formatearMonto(rendicion.total_entregado_qdc, moneda)}</p>
-              <p className="text-[10px] text-slate-500">Entregado por QDC</p>
-            </div>
-            <div className="bg-white rounded-xl border border-slate-200 p-3">
-              <p className="text-sm font-bold text-[#0F5C8C]">{formatearMonto(total, moneda)}</p>
-              <p className="text-[10px] text-slate-500">Total gastado</p>
-            </div>
-            <div className="bg-white rounded-xl border border-slate-200 p-3">
-              <p className={`text-sm font-bold ${diferencia >= 0 ? 'text-green-700' : 'text-red-700'}`}>
-                {formatearMonto(diferencia, moneda)}
-              </p>
-              <p className="text-[10px] text-slate-500">Diferencia</p>
-            </div>
-          </div>
-
-          <p className={`text-xs font-bold mb-4 ${diferencia >= 0 ? 'text-green-700' : 'text-red-700'}`}>
-            {mensajeDiferencia(diferencia, moneda)}
-          </p>
-
-          <p className="text-xs font-bold text-slate-400 tracking-wide mb-2">LÍNEAS DE GASTO</p>
-          <div className="bg-white rounded-xl border border-slate-200 divide-y divide-slate-100 mb-4">
-            {lineas.length === 0 && <p className="text-sm text-slate-400 p-4">Sin líneas cargadas.</p>}
-            {lineas.map((l) => (
-              <div key={l.id} className="p-4">
-                <div className="flex items-start justify-between gap-2">
+          <p className="text-xs font-bold text-slate-400 tracking-wide mb-2">RESUMEN POR MONEDA</p>
+          <div className="space-y-3 mb-4">
+            {resumen.map((r) => (
+              <div key={r.moneda} className="bg-white rounded-xl border border-slate-200 p-3">
+                <p className="text-[11px] font-bold text-slate-500 tracking-wide mb-2">{r.nombre.toUpperCase()}</p>
+                <div className="grid grid-cols-3 gap-3 text-center">
                   <div>
-                    <p className="text-sm font-bold text-[#153A5B]">
-                      {formatearMonto(l.monto, moneda)} — {etiquetaCategoria(l.categoria)}
-                    </p>
-                    <p className="text-xs text-slate-500">
-                      {new Date(`${l.fecha_gasto}T00:00:00`).toLocaleDateString('es-CL')} ·{' '}
-                      {etiquetaTipoDocumento(l.tipo_documento)}
-                    </p>
-                    <p className="text-xs text-slate-600 mt-1">{l.descripcion}</p>
+                    <p className="text-sm font-bold text-[#153A5B]">{formatearMonto(r.entregado, r.moneda)}</p>
+                    <p className="text-[10px] text-slate-500">Entregado por QDC</p>
                   </div>
-                  {esBorrador && esDueño && (
-                    <button
-                      onClick={() => onBorrarLinea(l.id)}
-                      disabled={eliminandoLinea === l.id}
-                      className="text-[10px] font-bold text-red-700 bg-red-50 rounded-lg px-2 py-1 shrink-0 disabled:opacity-60"
-                    >
-                      {eliminandoLinea === l.id ? '…' : 'Eliminar'}
-                    </button>
-                  )}
+                  <div>
+                    <p className="text-sm font-bold text-[#0F5C8C]">{formatearMonto(r.gastado, r.moneda)}</p>
+                    <p className="text-[10px] text-slate-500">Total gastado</p>
+                  </div>
+                  <div>
+                    <p className={`text-sm font-bold ${r.diferencia >= 0 ? 'text-green-700' : 'text-red-700'}`}>
+                      {formatearMonto(r.diferencia, r.moneda)}
+                    </p>
+                    <p className="text-[10px] text-slate-500">Diferencia</p>
+                  </div>
                 </div>
-
-                {l.tipo_documento !== 'vale_por' && (
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    {(l.rendicion_gastos_respaldos || []).map((r) => (
-                      <div key={r.id} className="flex items-center gap-1 bg-slate-50 rounded-lg px-2 py-1">
-                        <button onClick={() => onVerFoto(r.storage_path)} className="text-[10px] text-[#0F5C8C] font-bold">
-                          📎 Ver respaldo
-                        </button>
-                        {esBorrador && esDueño && (
-                          <button onClick={() => onBorrarFoto(r.id, r.storage_path)} className="text-[10px] text-red-600">
-                            ✕
-                          </button>
-                        )}
-                      </div>
-                    ))}
-                    {esBorrador && esDueño && (
-                      <label className="text-[10px] font-bold text-[#0F5C8C] bg-[#E6F1FB] rounded-lg px-2 py-1 cursor-pointer">
-                        {subiendoFoto[l.id] ? 'Subiendo…' : '+ Agregar foto'}
-                        <input
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          disabled={subiendoFoto[l.id]}
-                          onChange={(e) => {
-                            const file = e.target.files?.[0];
-                            if (file) onSubirFoto(l.id, file);
-                            e.target.value = '';
-                          }}
-                        />
-                      </label>
-                    )}
-                  </div>
-                )}
+                <p className={`text-xs font-bold mt-2 ${r.diferencia >= 0 ? 'text-green-700' : 'text-red-700'}`}>
+                  {mensajeDiferencia(r.diferencia, r.moneda)}
+                </p>
               </div>
             ))}
           </div>
 
+          {lineas.length === 0 && (
+            <>
+              <p className="text-xs font-bold text-slate-400 tracking-wide mb-2">LÍNEAS DE GASTO</p>
+              <div className="bg-white rounded-xl border border-slate-200 mb-4">
+                <p className="text-sm text-slate-400 p-4">Sin líneas cargadas.</p>
+              </div>
+            </>
+          )}
+          {gruposLineas.map((g) => (
+            <div key={g.moneda} className="mb-4">
+              <p className="text-xs font-bold text-slate-400 tracking-wide mb-2">
+                LÍNEAS DE GASTO · {NOMBRE_MONEDA[g.moneda].toUpperCase()}
+              </p>
+              <div className="bg-white rounded-xl border border-slate-200 divide-y divide-slate-100">
+                {g.lineas.map((l) => (
+                  <div key={l.id} className={`p-4 ${editandoId === l.id ? 'bg-amber-50' : ''}`}>
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-sm font-bold text-[#153A5B] flex items-center gap-2">
+                          <span>
+                            {formatearMonto(l.monto, g.moneda)} — {etiquetaCategoria(l.categoria)}
+                          </span>
+                          <span
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                              g.moneda === 'USD' ? 'bg-amber-100 text-amber-800' : 'bg-[#E6F1FB] text-[#0F5C8C]'
+                            }`}
+                          >
+                            {g.moneda}
+                          </span>
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          {new Date(`${l.fecha_gasto}T00:00:00`).toLocaleDateString('es-CL')} ·{' '}
+                          {etiquetaTipoDocumento(l.tipo_documento)}
+                        </p>
+                        <p className="text-xs text-slate-600 mt-1">{l.descripcion}</p>
+                      </div>
+                      {esBorrador && esDueño && (
+                        <div className="flex gap-1.5 shrink-0">
+                          <button
+                            onClick={() => onEditarLinea(l)}
+                            className="text-[10px] font-bold text-[#0F5C8C] bg-[#E6F1FB] rounded-lg px-2 py-1"
+                          >
+                            Editar
+                          </button>
+                          <button
+                            onClick={() => onBorrarLinea(l.id)}
+                            disabled={eliminandoLinea === l.id}
+                            className="text-[10px] font-bold text-red-700 bg-red-50 rounded-lg px-2 py-1 disabled:opacity-60"
+                          >
+                            {eliminandoLinea === l.id ? '…' : 'Eliminar'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {l.tipo_documento !== 'vale_por' && (
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {(l.rendicion_gastos_respaldos || []).map((r) => (
+                          <div key={r.id} className="flex items-center gap-1 bg-slate-50 rounded-lg px-2 py-1">
+                            <button onClick={() => onVerFoto(r.storage_path)} className="text-[10px] text-[#0F5C8C] font-bold">
+                              📎 Ver respaldo
+                            </button>
+                            {esBorrador && esDueño && (
+                              <button onClick={() => onBorrarFoto(r.id, r.storage_path)} className="text-[10px] text-red-600">
+                                ✕
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                        {esBorrador && esDueño && (
+                          <label className="text-[10px] font-bold text-[#0F5C8C] bg-[#E6F1FB] rounded-lg px-2 py-1 cursor-pointer">
+                            {subiendoFoto[l.id] ? 'Subiendo…' : '+ Agregar foto'}
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              disabled={subiendoFoto[l.id]}
+                              onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                if (file) onSubirFoto(l.id, file);
+                                e.target.value = '';
+                              }}
+                            />
+                          </label>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+
           {esBorrador && esDueño && (
-            <form onSubmit={onAgregarLinea} className="bg-white rounded-xl border border-slate-200 p-4 mb-6 space-y-3">
-              <p className="text-sm font-bold text-[#153A5B]">Agregar línea de gasto</p>
+            <form
+              id="formulario-linea"
+              onSubmit={onGuardarLinea}
+              className="bg-white rounded-xl border border-slate-200 p-4 mb-6 space-y-3"
+            >
+              {editandoId && (
+                <p className="text-xs font-bold text-amber-800 bg-amber-100 rounded-lg px-3 py-2">
+                  Estás editando una línea ya ingresada.
+                </p>
+              )}
+              <p className="text-sm font-bold text-[#153A5B]">
+                {editandoId ? 'Editar línea de gasto' : 'Agregar línea de gasto'}
+              </p>
+              <div>
+                <p className="text-xs text-slate-500 mb-1">Moneda de este gasto</p>
+                <div className="grid grid-cols-2 gap-2">
+                  {MONEDAS.map((m) => (
+                    <button
+                      key={m.value}
+                      type="button"
+                      aria-pressed={nuevaLinea.moneda === m.value}
+                      onClick={() => setNuevaLinea({ ...nuevaLinea, moneda: m.value })}
+                      className={`text-sm font-bold rounded-lg py-2 border ${
+                        nuevaLinea.moneda === m.value
+                          ? 'bg-[#0F5C8C] text-white border-[#0F5C8C]'
+                          : 'bg-white text-slate-600 border-slate-300'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs text-slate-500 block mb-1">Fecha del gasto</label>
@@ -458,11 +568,11 @@ export default function RendicionGastosDetalle() {
                   />
                 </div>
                 <div>
-                  <label className="text-xs text-slate-500 block mb-1">Monto ({moneda})</label>
+                  <label className="text-xs text-slate-500 block mb-1">Monto ({nuevaLinea.moneda})</label>
                   <input
                     required
                     type="number"
-                    step="0.01"
+                    step={nuevaLinea.moneda === 'USD' ? '0.01' : '1'}
                     min="0.01"
                     value={nuevaLinea.monto}
                     onChange={(e) => setNuevaLinea({ ...nuevaLinea, monto: e.target.value })}
@@ -514,12 +624,30 @@ export default function RendicionGastosDetalle() {
                   className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
                 />
               </div>
-              <button
-                disabled={agregandoLinea}
-                className="w-full bg-[#153A5B] text-white font-bold rounded-lg py-2 text-sm disabled:opacity-60"
-              >
-                {agregandoLinea ? 'Agregando…' : 'Agregar línea'}
-              </button>
+              {editandoId ? (
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={onCancelarEdicion}
+                    className="bg-slate-200 text-slate-700 font-bold rounded-lg py-2 text-sm"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    disabled={agregandoLinea}
+                    className="bg-[#153A5B] text-white font-bold rounded-lg py-2 text-sm disabled:opacity-60"
+                  >
+                    {agregandoLinea ? 'Guardando…' : 'Guardar cambios'}
+                  </button>
+                </div>
+              ) : (
+                <button
+                  disabled={agregandoLinea}
+                  className="w-full bg-[#153A5B] text-white font-bold rounded-lg py-2 text-sm disabled:opacity-60"
+                >
+                  {agregandoLinea ? 'Agregando…' : 'Agregar línea'}
+                </button>
+              )}
             </form>
           )}
 

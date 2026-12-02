@@ -11,7 +11,7 @@ import {
   listarMisRendiciones,
   obtenerRendicionesPendientes,
 } from '@/lib/rendicionGastos';
-import { estadoRendicionLabel, estadoRendicionStyle, formatearMonto, formatearFolio, totalLineas } from '@/lib/rendicionGastosLogica';
+import { estadoRendicionLabel, estadoRendicionStyle, formatearFolio, textoTotales, entregadoPorMoneda } from '@/lib/rendicionGastosLogica';
 
 export default function RendicionGastosLista() {
   const router = useRouter();
@@ -39,7 +39,7 @@ export default function RendicionGastosLista() {
   async function nuevaRendicion() {
     setCreando(true);
     try {
-      const r = await crearBorrador({ moneda: 'CLP', tipo_cambio: null, total_entregado_qdc: 0 });
+      const r = await crearBorrador();
       router.push(`/trabajador/rendicion-gastos/${r.id}`);
     } catch (err) {
       alert(err.message);
@@ -85,7 +85,7 @@ export default function RendicionGastosLista() {
                     </p>
                   )}
                   <p className="text-xs text-slate-500">
-                    {formatearMonto(r.total_entregado_qdc, r.moneda)} entregados · {r.moneda}
+                    {textoTotales(entregadoPorMoneda(r))} entregados
                   </p>
                   {r.estado === 'aprobada_jefe' && (
                     <p className="text-[10px] text-blue-700 mt-0.5">
@@ -124,15 +124,15 @@ export default function RendicionGastosLista() {
                 <div>
                   <p className="text-sm font-bold text-[#153A5B]">
                     {r.folio ? `N° ${formatearFolio(r.folio)} · ` : ''}
-                    {r.titulo ? r.titulo.toUpperCase() : `${formatearMonto(r.total_entregado_qdc, r.moneda)} entregados`}
+                    {r.titulo ? r.titulo.toUpperCase() : `${textoTotales(entregadoPorMoneda(r))} entregados`}
                   </p>
                   {r.titulo && (
                     <p className="text-xs text-slate-500">
-                      {formatearMonto(r.total_entregado_qdc, r.moneda)} entregados
+                      {textoTotales(entregadoPorMoneda(r))} entregados
                     </p>
                   )}
                   <p className="text-xs text-slate-500">
-                    {r.moneda} · {new Date(r.created_at).toLocaleDateString('es-CL')}
+                    {new Date(r.created_at).toLocaleDateString('es-CL')}
                   </p>
                 </div>
                 <span

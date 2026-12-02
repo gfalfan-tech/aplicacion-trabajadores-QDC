@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { enviarCorreo } from '@/lib/enviarCorreo';
+import { totalesPorMoneda } from '@/lib/rendicionGastosLogica';
 import { correoRendicionNueva } from '@/lib/plantillasCorreo';
 
 // Pasa una rendición de 'borrador' a 'pendiente' — recién ahí empieza a
@@ -154,14 +155,13 @@ export async function POST(req) {
       if (tokenRevision) {
         const { data: lineas } = await admin
           .from('rendicion_gastos_lineas')
-          .select('monto')
+          .select('monto, moneda')
           .eq('rendicion_id', rendicionId);
-        const totalGastos = (lineas || []).reduce((s, l) => s + Number(l.monto || 0), 0);
+        const totales = totalesPorMoneda(lineas);
 
         const { subject, html } = correoRendicionNueva({
           nombreTrabajador: trabajador?.nombre_completo || 'Un trabajador',
-          totalGastos,
-          moneda: rendicion.moneda || 'CLP',
+          totales,
           titulo: rendicion.titulo.trim(),
           folio: enviada?.folio ? String(enviada.folio).padStart(3, '0') : null,
           etapa: etapaCorreo,

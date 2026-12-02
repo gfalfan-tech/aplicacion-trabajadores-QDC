@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { enviarCorreo } from '@/lib/enviarCorreo';
+import { totalesPorMoneda } from '@/lib/rendicionGastosLogica';
 import {
   correoCajaChicaResuelta,
   correoRendicionNueva,
@@ -210,7 +211,7 @@ async function resolverRendicionGastos(admin, token, accion) {
     }
 
     // Enviar correo con botones al siguiente revisor (RRHH/Finanzas)
-    await enviarCorreoSiguienteEtapa(admin, rendicion.id, trabajador?.nombre_completo || 'Un trabajador', rendicion.moneda);
+    await enviarCorreoSiguienteEtapa(admin, rendicion.id, trabajador?.nombre_completo || 'Un trabajador');
 
     return NextResponse.json({ ok: true, mensaje: 'Listo, quedó registrado. Se notificó a Finanzas para la segunda firma.' });
   }
@@ -250,7 +251,7 @@ async function resolverRendicionGastos(admin, token, accion) {
 // -------------------------------------------------------------------------
 // Helper: enviar correo con botones a RRHH/Finanzas para la segunda firma
 // -------------------------------------------------------------------------
-async function enviarCorreoSiguienteEtapa(admin, rendicionId, nombreTrabajador, moneda) {
+async function enviarCorreoSiguienteEtapa(admin, rendicionId, nombreTrabajador) {
   // Buscar un RRHH/administrador con email
   const { data: rolesRRHH } = await admin
     .from('trabajador_roles')
@@ -281,15 +282,14 @@ async function enviarCorreoSiguienteEtapa(admin, rendicionId, nombreTrabajador, 
   // Calcular total de líneas
   const { data: lineas } = await admin
     .from('rendicion_gastos_lineas')
-    .select('monto')
+    .select('monto, moneda')
     .eq('rendicion_id', rendicionId);
 
-  const totalGastos = (lineas || []).reduce((s, l) => s + Number(l.monto || 0), 0);
+  const totales = totalesPorMoneda(lineas);
 
   const { subject, html } = correoRendicionNueva({
     nombreTrabajador,
-    totalGastos,
-    moneda,
+    totales,
     etapa: 'finanzas',
     token: nuevoToken,
   });
