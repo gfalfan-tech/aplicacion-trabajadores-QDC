@@ -113,6 +113,20 @@ export default function InformesRRHH() {
         </Link>
       </div>
 
+      <div className="bg-white rounded-xl border border-slate-200 p-4 mb-6 space-y-3">
+        <p className="text-sm font-bold text-[#153A5B]">Auditoría de vacaciones</p>
+        <p className="text-xs text-slate-500">
+          Detalle de cada movimiento por trabajador (aprobadas, en trámite, rechazadas), saldo de hoy y
+          proyección al 31 de diciembre en tres escenarios. Descarga Excel.
+        </p>
+        <Link
+          href="/rrhh/informes/auditoria-vacaciones"
+          className="block w-full text-center bg-[#0F5C8C] text-white font-bold rounded-lg py-2 text-sm"
+        >
+          🔎 Abrir auditoría de vacaciones
+        </Link>
+      </div>
+
       {informe && (
         <div className="space-y-6">
           <button
